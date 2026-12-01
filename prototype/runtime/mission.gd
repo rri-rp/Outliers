@@ -13,7 +13,7 @@ const INK := Color("#edf3fb")
 const Squad := preload("res://runtime/squad.gd")
 const DIFFICULTIES := ["Assist","Standard","Challenge"]
 const PROFILE := {
-	"Kika": {"label":"CURRENT","hint":"Guard and cue your squad"},
+	"Kika": {"label":"CURRENT","hint":"Aim a directional movement lane"},
 	"Rig": {"label":"POWER SURGE","hint":"Empower your next two pulses"},
 	"Tensile": {"label":"HARDEN","hint":"Brace against pressure and clear space"}
 }
@@ -21,8 +21,10 @@ const SELECT_BOX := Rect2(307,115,666,464)
 const ACTIONS := { "fire":Vector2(1136,587), "ability":Vector2(1031,627), "dash":Vector2(1158,676), "use":Vector2(1240,610) }
 const STICK := Vector2(130,607)
 const Nav := preload("res://runtime/combat_nav.gd")
+const CurrentCast := preload("res://runtime/current_cast.gd")
 const Motion := preload("res://runtime/combat_motion.gd")
 const KIKA_ART_PATH := "res://art/kika_action_v2.png"
+const CURRENT_ART_PATH := "res://art/kika_current_pilot.png"
 const ATLAS_CELL := Vector2(256,288)
 const ATLAS_PIVOT := Vector2(128,267)
 
@@ -52,6 +54,7 @@ var immune := 0.0
 var attack_cd := 0.0
 var support_cd := 0.0
 var support_flash := 0.0
+var current := CurrentCast.new()
 var dash_cd := 0.0
 var dash_time := 0.0
 var dash_dir := Vector2.ZERO
@@ -66,6 +69,7 @@ var ally_motion := [Motion.new(),Motion.new()]
 var trails: Array[Dictionary] = []
 var motion := Motion.new()
 var kika_atlas: Texture2D
+var current_atlas: Texture2D
 var hit_at := Vector2.ZERO
 var hit_end := Vector2.ZERO
 var show_atlas := true
@@ -94,6 +98,8 @@ var defeats := 0
 func _ready() -> void:
 	if ResourceLoader.exists(KIKA_ART_PATH,"Texture2D"):
 		kika_atlas = ResourceLoader.load(KIKA_ART_PATH,"Texture2D") as Texture2D
+	if ResourceLoader.exists(CURRENT_ART_PATH,"Texture2D"):
+		current_atlas = ResourceLoader.load(CURRENT_ART_PATH,"Texture2D") as Texture2D
 	if OS.has_feature("web"):
 		web_input_callback = JavaScriptBridge.create_callback(web_input)
 		var window := JavaScriptBridge.get_interface("window")
@@ -179,6 +185,7 @@ func load_room(next_index: int) -> void:
 	attack_cd = 0.0
 	support_cd = 0.0
 	support_flash = 0.0
+	current.reset()
 	dash_cd = 0.0
 	dash_time = 0.0
 	attack_flash = 0.0
@@ -236,6 +243,16 @@ func retry() -> void:
 		load_room(index)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey and state == "active" and selected == "Kika" and not event.echo:
+		if event.keycode == KEY_ESCAPE and current.aiming:
+			current.cancel()
+			return
+		if event.keycode in [KEY_2,KEY_Q]:
+			if event.pressed:
+				begin_current()
+			elif current.aiming:
+				commit_current()
+			return
 	if event is InputEventKey and event.pressed and not event.echo and state != "bad data":
 		if state == "select":
 			match event.keycode:
@@ -270,6 +287,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed:
 			if activate_menu(event.position):
 				return
+			if current.aiming and BOARD.has_point(event.position) and (web_dock or event.position.distance_to(STICK) >= 105):
+				var near_control := false
+				if not web_dock:
+					for action in ACTIONS:
+						if event.position.distance_to(ACTIONS[action]) < 43:
+							near_control = true
+				if not near_control:
+					aim = player.direction_to(event.position+camera_offset)
+					commit_current()
+					return
 			if web_dock:
 				if state == "active" and BOARD.has_point(event.position):
 					aim = player.direction_to(event.position+camera_offset)
@@ -320,7 +347,9 @@ func apply_dock(action: String, pressed: bool = true) -> void:
 		retry()
 		return
 	if action == "use":
-		if state == "select":
+		if current.aiming:
+			commit_current()
+		elif state == "select":
 			begin_mission()
 		elif state == "brief":
 			state = "active"
@@ -401,6 +430,7 @@ func _physics_process(dt: float) -> void:
 	support_cd = maxf(0, support_cd - dt)
 	dash_cd = maxf(0, dash_cd - dt)
 	support_flash = maxf(0, support_flash - dt)
+	current.tick(dt)
 	attack_flash = maxf(0, attack_flash - dt)
 	var ai_dt := minf(dt,0.08)
 	for i in range(trails.size()-1,-1,-1):
@@ -435,8 +465,9 @@ func refresh_nav() -> void:
 func update_camera() -> void:
 	camera_offset.x = clampf(player.x-(BOARD.position.x+BOARD.size.x*0.48),0.0,floor_area.size.x-PLAY_FLOOR.size.x)
 
-func steer(from: Vector2, goal: Vector2, speed: float, dt: float) -> Vector2:
+func steer(from: Vector2, goal: Vector2, speed: float, dt: float, friendly: bool = true) -> Vector2:
 	var next := nav.next_point(from,goal)
+	speed *= current.multiplier(from,next-from,friendly)
 	var movement := (next-from).limit_length(speed*dt)
 	if movement.length_squared() < 0.1:
 		return from
@@ -515,18 +546,18 @@ func tick_rival(rival: Dictionary, dt: float, movement_dt: float) -> void:
 	if distance < 450:
 		if distance > range_preferred or not line_clear(at,player):
 			var goal := player + player.direction_to(at)*range_preferred*0.70
-			rival.position = steer(at,goal,104.0 if is_rusher else 76.0,movement_dt)
+			rival.position = steer(at,goal,104.0 if is_rusher else 76.0,movement_dt,false)
 		elif distance < range_preferred-35:
-			rival.position = steer(at,at+player.direction_to(at)*75.0,81,movement_dt)
+			rival.position = steer(at,at+player.direction_to(at)*75.0,81,movement_dt,false)
 	elif at.distance_to(rival.anchor) > 24:
-		rival.position = steer(at,rival.anchor,72.0,movement_dt)
+		rival.position = steer(at,rival.anchor,72.0,movement_dt,false)
 	if rival.timer <= 0 and distance <= limit and line_clear(at,player):
 		rival.ready = true
 		rival.lock = player
 		rival.timer = [0.85,0.63,0.48][difficulty]
 
 func step_player(heading: Vector2, dt: float) -> void:
-	var delta := heading * (164.0 if carrying else 222.0)
+	var delta := heading * (164.0 if carrying else 222.0) * current.multiplier(player,heading,true)
 	if dash_time > 0:
 		dash_time -= dt
 		delta = dash_dir * 570.0
@@ -566,8 +597,6 @@ func line_clear(start: Vector2, finish: Vector2, check_props: bool = true) -> bo
 func hurt_ally(i: int) -> void:
 	if ally_hp[i] <= 0:
 		return
-	if selected == "Kika" and support_flash > 0 and player.distance_to(ally if i == 0 else ally_two) < 120:
-		return
 	ally_hp[i] -= 1
 	if ally_hp[i] == 0:
 		squad.defeat(squad.party[i+1])
@@ -581,7 +610,7 @@ func damage_rival(rival: Dictionary, amount: int) -> void:
 		defeats += 1
 
 func strike() -> void:
-	if state != "active" or attack_cd > 0:
+	if state != "active" or attack_cd > 0 or current.pose_row() >= 0:
 		return
 	attack_cd = 0.28
 	motion.trigger(Motion.Pose.PULSE,aim,0.20)
@@ -612,8 +641,11 @@ func strike() -> void:
 			closest = v.length()
 			selected = s
 	if not selected.is_empty():
+		hit_end = selected.position - Vector2(0,17)
 		damage_rival(selected,power)
-		hit_end = selected.position - Vector2(0, 17)
+		if self.selected == "Kika" and selected.hp > 0:
+			for step in range(3):
+				selected.position = walk(selected.position,aim*7.0,11.0)
 	elif not scenery.is_empty():
 		scenery.hp = maxi(0, scenery.hp - power)
 		if scenery.hp == 0:
@@ -673,8 +705,48 @@ func hurt(amount: int = 1) -> void:
 	if health == 0:
 		squad.defeat(selected)
 		state = "down"
+		current.reset()
+
+func current_reach(at: Vector2, facing: Vector2) -> float:
+	if facing.length_squared() < 0.001:
+		return 0.0
+	var dir := facing.normalized()
+	var side := dir.orthogonal()*CurrentCast.HALF_WIDTH*0.92
+	var reach := CurrentCast.LENGTH
+	var shapes := blockers.duplicate()
+	for thing in props:
+		if thing.hp > 0:
+			shapes.append(thing.bounds)
+	for offset: Vector2 in [Vector2.ZERO,side,-side]:
+		var ray_start := at+offset
+		var ray_end := ray_start+dir*CurrentCast.LENGTH
+		reach = minf(reach,ray_start.distance_to(rect_hit(ray_start,ray_end,floor_area)))
+		for rect in shapes:
+			if rect.has_point(ray_start):
+				return 0.0
+			reach = minf(reach,ray_start.distance_to(rect_hit(ray_start,ray_end,rect)))
+	return maxf(0.0,reach-2.0)
+
+func begin_current() -> void:
+	if state == "active" and selected == "Kika" and support_cd <= 0 and current.windup <= 0:
+		current.start_aim()
+
+func commit_current() -> void:
+	if not current.aiming:
+		return
+	# Commit the same geometry the preview displays. Retreating afterwards does not move the field.
+	if not current.commit(player,aim,current_reach(player,aim)):
+		return
+	support_cd = CurrentCast.COOLDOWN
+	motion.trigger(Motion.Pose.CURRENT,aim,CurrentCast.WINDUP+0.16)
 
 func support() -> void:
+	if selected == "Kika":
+		if current.aiming:
+			current.cancel()
+		else:
+			begin_current()
+		return
 	if state != "active" or support_cd > 0:
 		return
 	support_cd = 4.0
@@ -688,13 +760,11 @@ func support() -> void:
 			for rival in sentries:
 				if player.distance_to(rival.position) < 108 and line_clear(player,rival.position):
 					damage_rival(rival, 1)
-		_:
-			immune = maxf(immune,support_flash)
-			if minf(ally.distance_to(player), ally_two.distance_to(player)) < 120:
-				ally_timer = 0
 	check_clear()
 
 func dash() -> void:
+	if current.aiming:
+		current.cancel()
 	if state != "active" or dash_cd > 0:
 		return
 	dash_dir = axis()
@@ -755,12 +825,33 @@ func draw_kika() -> void:
 	if not show_atlas or kika_atlas == null or selected != "Kika":
 		draw_figure(player, selected.to_upper(), TEAL, false)
 		return
-	draw_kika_at(player,motion.frame())
+	var frame: Vector2i = motion.frame()
+	var pose := current.pose_row()
+	if pose >= 0:
+		var facing := Motion.direction(aim if current.aiming else current.direction,frame.x)
+		if current_atlas != null:
+			var cell := Vector2(324,288)
+			var pivot := Vector2(162,267)
+			var scale := 0.445
+			draw_texture_rect_region(current_atlas,Rect2(player-pivot*scale,cell*scale),Rect2(Vector2(facing,pose)*cell,cell))
+			return
+		frame = Vector2i(facing,Motion.Pose.IDLE if pose == 0 else Motion.Pose.CURRENT)
+	draw_kika_at(player,frame)
 
 func draw_kika_at(at: Vector2, frame: Vector2i) -> void:
 	var cell := Vector2(frame)
 	var scale := 0.445
 	draw_texture_rect_region(kika_atlas,Rect2(at-ATLAS_PIVOT*scale,ATLAS_CELL*scale),Rect2(cell*ATLAS_CELL,ATLAS_CELL))
+
+func draw_current_lane(at: Vector2, facing: Vector2, reach: float, tint: Color, alpha: float) -> void:
+	var side := facing.orthogonal()*CurrentCast.HALF_WIDTH
+	var finish := at+facing*reach
+	var points := PackedVector2Array([at+side,finish+side,finish-side,at-side,at+side])
+	draw_colored_polygon(PackedVector2Array([points[0],points[1],points[2],points[3]]),Color(tint,0.15*alpha))
+	draw_polyline(points,Color(tint,0.9*alpha),2.0,true)
+	for d in range(28,int(reach)-6,37):
+		var head := at+facing*d
+		draw_polyline(PackedVector2Array([head-facing*10+side*0.29,head,head-facing*10-side*0.29]),Color(tint,0.82*alpha),2.0,true)
 
 func _draw() -> void:
 	draw_rect(Rect2(0,0,1280,720), Color("#101923"))
@@ -833,6 +924,14 @@ func _draw() -> void:
 			draw_kika_at(at,ally_motion[i].frame())
 		else:
 			draw_figure(at,squad.party[i+1].to_upper(),BLUE,false)
+	if current.aiming:
+		var reach := current_reach(player,aim)
+		if reach >= CurrentCast.MIN_LENGTH:
+			draw_current_lane(player,aim,reach,TEAL,0.68)
+		else:
+			ring(player,CurrentCast.HALF_WIDTH,HOT,2.0)
+	elif current.windup > 0 or current.duration > 0:
+		draw_current_lane(current.origin,current.direction,current.length,TEAL,0.55 if current.windup > 0 else 1.0)
 	if support_flash > 0:
 		var glow := clampf(support_flash/0.6,0.0,1.0)
 		if selected == "Rig":
@@ -866,9 +965,11 @@ func _draw() -> void:
 	label(selected.to_upper(), Vector2(74,654), 19, TEAL)
 	for i in range(max_health()):
 		draw_rect(Rect2(164+i*12,639,9,13), TEAL if i < health else Color("#293c4a"))
-	label("Q  "+String(PROFILE[selected].label)+" "+("READY" if support_cd <= 0 else "%.1fs" % support_cd), Vector2(270,654), 17)
-	label("SHIFT  DASH "+("READY" if dash_cd <= 0 else "%.1fs" % dash_cd), Vector2(498,654), 17)
-	label("WASD  MOVE     CLICK  PULSE     E  INTERACT     R  RETRY", Vector2(74,689), 16, MUTED)
+	var ability_label := ("2 / Q  CURRENT" if selected == "Kika" else "Q  "+String(PROFILE[selected].label))
+	var ability_state := ("AIM / USE" if touch_mode or web_dock else "RELEASE TO CAST") if current.aiming else ("CASTING" if current.windup > 0 else ("READY" if support_cd <= 0 else "%.1fs" % support_cd))
+	label(ability_label+"  "+ability_state,Vector2(270,654),16)
+	label("SHIFT  DASH "+("READY" if dash_cd <= 0 else "%.1fs" % dash_cd), Vector2(573,654), 17)
+	label("WASD  MOVE     CLICK  "+("IMPULSE" if selected == "Kika" else "PULSE")+"     E  INTERACT     R  RETRY", Vector2(74,689), 16, MUTED)
 	if unlocked and state == "active":
 		label("E   Proceed at exit",Vector2(1000,654),17,TEAL)
 	elif room.goal == "deliver" and player.distance_to(socket if carrying else core) <= 55:
