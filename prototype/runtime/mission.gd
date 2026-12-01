@@ -966,9 +966,9 @@ func _draw() -> void:
 	for i in range(max_health()):
 		draw_rect(Rect2(164+i*12,639,9,13), TEAL if i < health else Color("#293c4a"))
 	var ability_label := ("2 / Q  CURRENT" if selected == "Kika" else "Q  "+String(PROFILE[selected].label))
-	var ability_state := ("TAP AIM / USE" if touch_mode or web_dock else "RELEASE TO CAST") if current.aiming else ("CASTING" if current.windup > 0 else ("READY" if support_cd <= 0 else "%.1fs" % support_cd))
+	var ability_state := ("AIM / USE" if touch_mode or web_dock else "RELEASE TO CAST") if current.aiming else ("CASTING" if current.windup > 0 else ("READY" if support_cd <= 0 else "%.1fs" % support_cd))
 	label(ability_label+"  "+ability_state,Vector2(270,654),16)
-	label("SHIFT  DASH "+("READY" if dash_cd <= 0 else "%.1fs" % dash_cd), Vector2(498,654), 17)
+	label("SHIFT  DASH "+("READY" if dash_cd <= 0 else "%.1fs" % dash_cd), Vector2(573,654), 17)
 	label("WASD  MOVE     CLICK  "+("IMPULSE" if selected == "Kika" else "PULSE")+"     E  INTERACT     R  RETRY", Vector2(74,689), 16, MUTED)
 	if unlocked and state == "active":
 		label("E   Proceed at exit",Vector2(1000,654),17,TEAL)
