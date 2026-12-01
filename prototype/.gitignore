@@ -1,0 +1,6 @@
+.godot/
+art/
+web/dist/
+*.log
+.env
+.env.*
