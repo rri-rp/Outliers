@@ -43,6 +43,24 @@ func _ready() -> void:
 	name_label.add_theme_font_size_override("font_size", 13)
 	name_label.add_theme_color_override("font_color", Color("#e1ebfb"))
 	add_child(name_label)
+	if sprite.texture == null:
+		if ResourceLoader.exists("res://assets/sprites/dummy.png"):
+			sprite.texture = load("res://assets/sprites/dummy.png")
+		else:
+			sprite.texture = _placeholder_texture()
+
+
+func _placeholder_texture() -> Texture2D:
+	var img := Image.create(64, 96, false, Image.FORMAT_RGBA8)
+	img.fill(Color(0.75, 0.78, 0.82))
+	var dark := Color(0.4, 0.43, 0.48)
+	for x in range(64):
+		for y in [0, 1, 94, 95]:
+			img.set_pixel(x, y, dark)
+	for x in [0, 1, 62, 63]:
+		for y in range(96):
+			img.set_pixel(x, y, dark)
+	return ImageTexture.create_from_image(img)
 
 
 func setup(char_id: String, kit: Dictionary, hp_mult: float, dmg_mult: float, boss: bool, boss_hp: float, boss_damage: float, boss_speed: float) -> void:

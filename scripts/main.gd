@@ -116,7 +116,12 @@ func _build_arena() -> void:
 	tileset.tile_shape = TileSet.TILE_SHAPE_ISOMETRIC
 	tileset.tile_size = Vector2i(64, 32)
 	var source := TileSetAtlasSource.new()
-	source.texture = load("res://assets/tiles/newtown_tiles.png")
+	var tiles_texture: Texture2D = null
+	if ResourceLoader.exists("res://assets/tiles/newtown_tiles.png"):
+		tiles_texture = load("res://assets/tiles/newtown_tiles.png")
+	else:
+		tiles_texture = _procedural_tiles_texture()
+	source.texture = tiles_texture
 	source.texture_region_size = Vector2i(64, 32)
 	for i in range(4):
 		source.create_tile(Vector2i(i, 0))
@@ -143,6 +148,18 @@ func _build_arena() -> void:
 	camera.limit_bottom = 948
 	arena.add_child(camera)
 	camera.make_current()
+
+
+func _procedural_tiles_texture() -> Texture2D:
+	# Four 64x32 tiles, same layout as newtown_tiles.png: concrete,
+	# city, warehouse, hazard. Used when the Drive art is not on disk.
+	var img := Image.create(256, 32, false, Image.FORMAT_RGBA8)
+	var cols := [Color(0.55, 0.6, 0.65), Color(0.35, 0.45, 0.55), Color(0.3, 0.3, 0.35), Color(0.85, 0.7, 0.2)]
+	for t in range(4):
+		for x in range(t * 64, (t + 1) * 64):
+			for y in range(32):
+				img.set_pixel(x, y, cols[t])
+	return ImageTexture.create_from_image(img)
 
 
 func _controlled_member() -> Node:

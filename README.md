@@ -62,6 +62,20 @@ and Tab control switching. Exits 0 only if every case passes.
 - `data/roster.json`, `data/mode_mission.json` — roster + mission config.
 - `assets/kika_atlas.png` — real Kika art from the SP-01 pilot.
 
+## Art route
+
+The GitHub connector is text-only: it cannot push binary PNG files
+(a base64 upload stores the base64 text, not the image — verified Nov 30
+with crate.png, removed again). So art ships through Drive, the queue's
+established art route, and the SP-09 web-export step assembles Drive art
++ branch code.
+
+Until the art lands, the branch still runs: every texture load has a
+procedural fallback generated in code (colored placeholder figures,
+tiles, crates). Drop the real PNGs into `assets/` and the loaders pick
+them up automatically — no code change. The Kika atlas
+(`assets/kika_atlas.png`, SP-01) is picked up the same way.
+
 ## What is a stand-in (and who owns the real thing)
 
 - Kika's sides are mirrored front-walk frames — the pilot atlas has no

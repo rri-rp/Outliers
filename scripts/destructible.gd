@@ -19,6 +19,25 @@ var auto_rebuild: bool = true
 @onready var rubble_sprite: Sprite2D = $RubbleSprite
 
 
+func _ready() -> void:
+	if crate_sprite.texture == null:
+		if ResourceLoader.exists("res://assets/tiles/crate.png"):
+			crate_sprite.texture = load("res://assets/tiles/crate.png")
+		else:
+			crate_sprite.texture = _box_texture(Color(0.6, 0.45, 0.25), 48, 48)
+	if rubble_sprite.texture == null:
+		if ResourceLoader.exists("res://assets/tiles/rubble.png"):
+			rubble_sprite.texture = load("res://assets/tiles/rubble.png")
+		else:
+			rubble_sprite.texture = _box_texture(Color(0.5, 0.5, 0.52), 48, 24)
+
+
+func _box_texture(base: Color, w: int, h: int) -> Texture2D:
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	img.fill(base)
+	return ImageTexture.create_from_image(img)
+
+
 func _physics_process(delta: float) -> void:
 	if not alive and auto_rebuild and rebuild_timer > 0.0:
 		rebuild_timer -= delta

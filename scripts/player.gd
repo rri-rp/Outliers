@@ -122,10 +122,39 @@ func _load_textures() -> void:
 	var dash_path := "res://assets/sprites/%s/dash_0.png" % character_id
 	if ResourceLoader.exists(dash_path):
 		textures["dash"] = [load(dash_path)]
+	# No art files on disk (branch before the Drive art lands): every
+	# empty animation gets a generated placeholder so the run still reads.
+	for key in textures:
+		if (textures[key] as Array).is_empty():
+			textures[key] = [_placeholder_texture()]
 	sprite.centered = true
 	sprite.offset = Vector2.ZERO
 	sprite.position = Vector2(0, -48)
 	sprite.scale = Vector2(1.25, 1.25)
+
+
+func _placeholder_color() -> Color:
+	match character_id:
+		"kika":
+			return Color(0.35, 0.75, 0.75)
+		"tensile":
+			return Color(0.9, 0.55, 0.35)
+	var h := float(abs(character_id.hash()) % 360) / 360.0
+	return Color.from_hsv(h, 0.55, 0.85)
+
+
+func _placeholder_texture() -> Texture2D:
+	var base := _placeholder_color()
+	var img := Image.create(64, 96, false, Image.FORMAT_RGBA8)
+	img.fill(base)
+	var dark := base.darkened(0.4)
+	for x in range(64):
+		for y in [0, 1, 94, 95]:
+			img.set_pixel(x, y, dark)
+	for x in [0, 1, 62, 63]:
+		for y in range(96):
+			img.set_pixel(x, y, dark)
+	return ImageTexture.create_from_image(img)
 
 
 func _atlas_frames(sheet: Texture2D, row: int, cols: Array) -> Array:
