@@ -14,10 +14,10 @@ func check(value: bool, label: String) -> void:
 		failures += 1
 		push_error("FAIL: " + label)
 
-func key(scene: Node, code: Key) -> void:
+func key(scene: Node, code: Key, pressed: bool = true) -> void:
 	var event := InputEventKey.new()
 	event.keycode = code
-	event.pressed = true
+	event.pressed = pressed
 	scene._unhandled_input(event)
 
 func run() -> void:
@@ -199,9 +199,42 @@ func run() -> void:
 	key(scene,KEY_ENTER)
 	key(scene,KEY_ENTER)
 	check(scene.index == 0 and scene.health == 5 and scene.state == "active", "replay resets run")
-	key(scene,KEY_Q)
+	scene.aim = Vector2.RIGHT
+	key(scene,KEY_2)
+	check(scene.current.aiming and scene.support_cd == 0, "hold Current previews with no cooldown or effect")
+	key(scene,KEY_ESCAPE)
+	key(scene,KEY_2,false)
+	check(not scene.current.aiming and scene.support_cd == 0, "cancel then release does not spend Current")
+	key(scene,KEY_2)
+	key(scene,KEY_2,false)
+	check(scene.current.windup > 0 and scene.current.duration == 0 and scene.support_cd > 0, "release commits Current windup before movement effect")
+	var planted: Vector2 = scene.current.origin
+	scene.current.tick(0.31)
+	check(scene.current.pose_row() == 1,"Current release pose matches field activation frame")
+	scene.current.tick(0.13)
+	check(scene.current.pose_row() == 2,"Current has separate follow-through before locomotion")
+	scene.current.tick(0.26)
+	check(scene.current.pose_row() == -1,"cast recovery returns to normal pose while lane persists")
+	if ResourceLoader.exists(scene.CURRENT_ART_PATH,"Texture2D"):
+		check(scene.current_atlas != null and scene.current_atlas.get_size() == Vector2(1296,864),"four directions and three authored Current phases import")
+	else:
+		check(scene.current_atlas == null, "code-only Current uses optional art fallback")
+	var inside := planted+Vector2(45,0)
+	check(is_equal_approx(scene.current.multiplier(inside,Vector2.RIGHT,true),1.25), "with-flow ally receives movement boost")
+	check(is_equal_approx(scene.current.multiplier(inside,Vector2.LEFT,false),0.70), "against-flow rival receives movement penalty")
+	check(scene.current.multiplier(inside,Vector2.UP,true) == 1.0 and scene.current.multiplier(inside+Vector2(0,48),Vector2.RIGHT,true) == 1.0, "sideways and outside-lane movement is unchanged")
+	scene.player += Vector2(0,25)
+	check(scene.current.origin == planted,"lane stays anchored after caster moves")
 	scene.hurt()
-	check(scene.health == 5 and scene.support_cd > 0, "support temporarily protects player")
+	check(scene.health == 4,"Current is not a shield")
+	scene.current.tick(4.1)
+	check(scene.current.duration == 0 and scene.current.multiplier(inside,Vector2.RIGHT,true) == 1.0,"Current expires cleanly")
+	scene.player=Vector2(593,403)
+	scene.aim=Vector2.RIGHT
+	scene.support_cd=0
+	key(scene,KEY_2)
+	key(scene,KEY_2,false)
+	check(scene.support_cd==0 and scene.current.windup==0,"short placement blocked by cover does not consume cooldown")
 	scene.immune = 0.0
 	scene.hurt(99)
 	check(scene.state == "down", "defeat state triggers")
@@ -243,9 +276,28 @@ func run() -> void:
 	scene.apply_dock("right",false)
 	check(scene.axis() == Vector2.ZERO, "releasing phone control clears input")
 	scene.apply_dock("ability")
-	check(scene.support_cd > 0, "phone dock triggers the same gameplay ability")
+	check(scene.current.aiming and scene.support_cd == 0,"phone Ability enters Current aim mode")
+	scene.apply_dock("use")
+	check(not scene.current.aiming and scene.support_cd > 0,"phone Use confirms the same Current cast")
 	scene.apply_dock("left",true)
 	scene.apply_dock("mode",false)
 	check(scene.web_directions.is_empty(), "orientation or visibility changes clear held directions")
+	scene.begin_mission("Fuse")
+	scene.state = "active"
+	var enemy: Dictionary = scene.sentries[0]
+	var before_push: Vector2 = enemy.position
+	scene.player = before_push-Vector2(125,0)
+	scene.aim = Vector2.RIGHT
+	scene.strike()
+	check(enemy.hp == 2 and enemy.position.x > before_push.x, "Impulse deals light damage and modestly moves the enemy")
+	scene.current.commit(scene.player,Vector2.RIGHT,200)
+	scene.current.tick(0.32)
+	var start := Vector2(275,385)
+	scene.current.origin = start
+	scene.player = start
+	scene.step_player(Vector2.RIGHT,0.1)
+	check(scene.player.distance_to(start) > 26, "Current changes actual traversal, not just a displayed multiplier")
+	scene.load_room(0)
+	check(scene.current.pose_row() == -1 and scene.current.duration == 0, "reset clears pending or active Current state")
 	print("RESULT: %s passed; %s failed" % [ok,failures])
 	quit(0 if failures == 0 else 1)
