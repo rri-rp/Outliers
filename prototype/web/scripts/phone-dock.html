@@ -1,0 +1,74 @@
+<style>
+html, body, #canvas { touch-action:none; overscroll-behavior:none; }
+#phone-dock, #phone-note { display:none; }
+body.touch-dock #phone-note { display:block; position:fixed; left:1rem; top:max(1rem,env(safe-area-inset-top)); font:600 .9rem/1.25 system-ui; color:#bed2df; }
+body.touch-dock.ready #phone-dock { display:grid; grid-template-columns:minmax(138px,1fr) minmax(138px,1fr);
+  gap:.65rem; position:fixed; z-index:4; bottom:max(.5rem, env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+  width:min(94vw,28rem); padding:.5rem; text-align:center; background:#101923; border:1px solid #365165; border-radius:1rem; box-sizing:border-box;
+  touch-action:none; user-select:none; -webkit-user-select:none; font:600 .9rem/1 system-ui; }
+#phone-dock button { color:#edf3fb; background:#21374a; border:1px solid #60819b;
+  border-radius:.6rem; min-height:47px; padding:.15rem; font:inherit; touch-action:none; -webkit-tap-highlight-color:transparent; }
+#phone-dock button:active, #phone-dock button[data-held] { background:#2b625b; border-color:#80e9cc; }
+#phone-dock .phone-move { display:grid; grid-template-columns:repeat(3,1fr); gap:.28rem; }
+#phone-dock .phone-act { display:grid; grid-template-columns:repeat(2,1fr); gap:.28rem; }
+#phone-dock button[data-act="use"] { background:#245750; border-color:#80e9cc; }
+</style>
+<div id="phone-note">Phone controls on · Landscape is optional</div>
+<div id="phone-dock" aria-label="Outliers touch controls">
+ <div class="phone-move">
+  <span></span><button data-dir="up" aria-label="Move up">↑</button><span></span>
+  <button data-dir="left" aria-label="Move left">←</button>
+  <button data-dir="down" aria-label="Move down">↓</button>
+  <button data-dir="right" aria-label="Move right">→</button>
+ </div>
+ <div class="phone-act">
+  <button data-act="fire">Pulse</button><button data-act="ability">Ability</button>
+  <button data-act="dash">Dash</button><button data-act="use">Continue / Use</button>
+ </div>
+</div>
+<script>
+(() => {
+ const force = new URLSearchParams(location.search).has('touch');
+ const portrait = matchMedia('(orientation:portrait)');
+ const coarse = matchMedia('(pointer:coarse)');
+ const dock = document.getElementById('phone-dock');
+ const send = (action, state=true) => {
+   const fn = window.outliersTouch;
+   if (typeof fn === 'function') fn(action,state);
+ };
+ const release = () => {
+   dock.querySelectorAll('[data-held]').forEach(b => b.removeAttribute('data-held'));
+   send('reset-directions');
+ };
+ const chooseLayout = () => {
+   release();
+   const show = force || (portrait.matches && (coarse.matches || navigator.maxTouchPoints > 0));
+   document.body.classList.toggle('touch-dock', show);
+   send('mode',show);
+ };
+ window.outliersPhoneReady = () => {
+   document.body.classList.add('ready');
+   chooseLayout();
+ };
+ portrait.addEventListener('change',chooseLayout);
+ coarse.addEventListener('change',chooseLayout);
+ window.addEventListener('blur',release);
+ document.addEventListener('visibilitychange',release);
+ chooseLayout();
+ dock.querySelectorAll('button[data-dir]').forEach(button => {
+   const direction = button.dataset.dir;
+   button.addEventListener('pointerdown',e => {
+     e.preventDefault();
+     button.setPointerCapture(e.pointerId);
+     button.setAttribute('data-held','');
+     send(direction,true);
+   });
+   const reset = () => {
+     button.removeAttribute('data-held');
+     send(direction,false);
+   };
+   for (const event of ['pointerup','pointercancel','lostpointercapture']) button.addEventListener(event,reset);
+ });
+ dock.querySelectorAll('button[data-act]').forEach(button => button.addEventListener('click',() => send(button.dataset.act)));
+})();
+</script>

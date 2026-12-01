@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "cast": {"player":"Kika","ally":"Rig","boss":"Fuse"},
+  "rooms": [
+    {"id":"entry","title":"CHECKPOINT","brief":"Clear the training sentries","goal":"clear","sentries":[[555,272],[795,505]],"obstacles":[[615,375,117,55],[881,275,115,55]]},
+    {"id":"relay","title":"RELAY RUN","brief":"Take the relay core to the far socket","goal":"deliver","core":[420,520],"socket":[1070,260],"sentries":[[700,300],[840,520]],"obstacles":[[625,357,204,70],[921,280,55,145]]},
+    {"id":"apex","title":"APEX CONTACT","brief":"Evade the pressure warning. Strike during recovery.","goal":"boss","spawn":[850,360],"obstacles":[]}
+  ]
+}
