@@ -1,0 +1,25 @@
+; OUTLIERS — portfolio prototype shell (SP-05).
+; Godot 4.x, GL Compatibility. Main scene builds the arena and the
+; shell UI in code (see scripts/main.gd). Gameplay core is the Newtown
+; combat slice: data-driven kits, isometric-feel movement, destructibles.
+config_version=5
+
+[application]
+config/name="OUTLIERS — Portfolio Prototype"
+config/description="Hades-style isometric action prototype: squad of 3, per-room events, random Apex boss, extraction. Built on the Newtown combat slice + Kika sprite pilot."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+config/icon="res://icon.svg"
+
+[display]
+window/size/viewport_width=960
+window/size/viewport_height=600
+window/size/window_width_override=1152
+window/size/window_height_override=720
+window/stretch/mode="canvas_items"
+
+[rendering]
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/default_filters/use_nearest_mipmap_filter=false
+environment/defaults/default_clear_color=Color(0.065, 0.095, 0.145, 1)
