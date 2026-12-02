@@ -55,6 +55,9 @@ var attack_cd := 0.0
 var support_cd := 0.0
 var support_flash := 0.0
 var current := CurrentCast.new()
+var player_velocity := Vector2.ZERO
+var ai_velocity := {}
+var current_hover := START
 var dash_cd := 0.0
 var dash_time := 0.0
 var dash_dir := Vector2.ZERO
@@ -141,6 +144,8 @@ func load_room(next_index: int) -> void:
 	exit_world = xy(room.exit) if room.has("exit") else EXIT+Vector2(floor_area.size.x-PLAY_FLOOR.size.x,0)
 	exit_world = exit_world.clamp(floor_area.position+Vector2(35,35),floor_area.end-Vector2(35,35))
 	camera_offset = Vector2.ZERO
+	player_velocity = Vector2.ZERO
+	ai_velocity.clear()
 	for actor_motion in ally_motion:
 		actor_motion.reset()
 	state = "active"
@@ -244,7 +249,7 @@ func retry() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and state == "active" and selected == "Kika" and not event.echo:
-		if event.keycode == KEY_ESCAPE and current.aiming:
+		if event.keycode == KEY_ESCAPE and (current.aiming or current.pending()):
 			current.cancel()
 			return
 		if event.keycode in [KEY_2,KEY_Q]:
@@ -295,7 +300,7 @@ func _unhandled_input(event: InputEvent) -> void:
 							near_control = true
 				if not near_control:
 					aim = player.direction_to(event.position+camera_offset)
-					commit_current()
+					commit_current(event.position+camera_offset)
 					return
 			if web_dock:
 				if state == "active" and BOARD.has_point(event.position):
@@ -326,6 +331,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		touch_drag = ((event.position - STICK)/54.0).limit_length()
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT and not touch_mode:
 		if not activate_menu(event.position):
+			if current.aiming:
+				return
 			aim = player.direction_to(get_global_mouse_position() + camera_offset)
 			strike()
 
@@ -420,7 +427,8 @@ func _physics_process(dt: float) -> void:
 	var heading := axis()
 	if (web_dock or touch_mode) and heading != Vector2.ZERO:
 		aim = heading
-	var mouse_aim := get_global_mouse_position() + camera_offset - player
+	current_hover = get_global_mouse_position() + camera_offset
+	var mouse_aim := current_hover - player
 	if not touch_mode and not web_dock and mouse_aim.length() > 8.0:
 		aim = mouse_aim.normalized()
 	step_player(heading, dt)
@@ -430,7 +438,11 @@ func _physics_process(dt: float) -> void:
 	support_cd = maxf(0, support_cd - dt)
 	dash_cd = maxf(0, dash_cd - dt)
 	support_flash = maxf(0, support_flash - dt)
-	current.tick(dt)
+	var legal_length := current.length
+	if current.pending() and current.age+dt >= CurrentCast.WINDUP-CurrentCast.EPS:
+		legal_length = current_reach(current.origin,current.direction) if current.origin == player or line_clear(player,current.origin) else 0.0
+	if current.tick(dt,legal_length):
+		support_cd = CurrentCast.COOLDOWN
 	attack_flash = maxf(0, attack_flash - dt)
 	var ai_dt := minf(dt,0.08)
 	for i in range(trails.size()-1,-1,-1):
@@ -465,10 +477,16 @@ func refresh_nav() -> void:
 func update_camera() -> void:
 	camera_offset.x = clampf(player.x-(BOARD.position.x+BOARD.size.x*0.48),0.0,floor_area.size.x-PLAY_FLOOR.size.x)
 
-func steer(from: Vector2, goal: Vector2, speed: float, dt: float, friendly: bool = true) -> Vector2:
-	var next := nav.next_point(from,goal)
-	speed *= current.multiplier(from,next-from,friendly)
-	var movement := (next-from).limit_length(speed*dt)
+func steer(from: Vector2, goal: Vector2, speed: float, dt: float, friendly: bool = true, id: String = "") -> Vector2:
+	var wish := nav.next_point(from,goal)-from
+	var factor := current.factors(from,wish,friendly)
+	var desired := wish.limit_length(speed*factor.x*dt)/dt
+	var v: Vector2 = ai_velocity.get(id,desired)
+	# Preserve the checkpoint's normal steering outside Current; apply acceleration in the field.
+	var rate := 34.0 if desired.length_squared() < v.length_squared() else 30.0
+	v = desired if factor == Vector2.ONE else v.move_toward(desired,rate*CurrentCast.UNITS_PER_METER*factor.y*dt)
+	ai_velocity[id] = v
+	var movement := v * dt
 	if movement.length_squared() < 0.1:
 		return from
 	return walk(from,movement,11)
@@ -478,6 +496,7 @@ func trail(from: Vector2, at: Vector2, tint: Color) -> void:
 
 func tick_ally(from: Vector2, lane: int, dt: float) -> Vector2:
 	if ally_hp[lane] <= 0:
+		ai_velocity.erase("ally%d" % lane)
 		return from
 	var slot := Vector2(-58,58) if lane == 0 else Vector2(-62,-54)
 	var focus: Dictionary = {}
@@ -504,12 +523,13 @@ func tick_ally(from: Vector2, lane: int, dt: float) -> Vector2:
 	if room.goal == "boss" and phase == "warning" and boss_hits(from):
 		var escape := from - target if boss_name == "Fuse" else (target-siege_origin).orthogonal()
 		goal = from+escape.normalized()*122.0
-	var next := steer(from,goal,168.0 if lane == 0 else 158.0,dt)
+	var next := steer(from,goal,168.0 if lane == 0 else 158.0,dt,true,"ally%d" % lane)
 	ally_motion[lane].advance(next-from,dt)
 	return next
 
 func tick_rival(rival: Dictionary, dt: float, movement_dt: float) -> void:
 	if rival.hp <= 0:
+		ai_velocity.erase(String(rival.id))
 		var rolling: bool = room.goal == "deliver" or (room.goal == "clear" and defeat_target > sentries.size())
 		var anchor: Vector2 = rival.anchor
 		if rolling and not unlocked and player.distance_to(anchor) >= 85 and not squad.down.has(Squad.identity(rival.id)):
@@ -529,6 +549,7 @@ func tick_rival(rival: Dictionary, dt: float, movement_dt: float) -> void:
 	var range_preferred := 82.0 if is_rusher else 180.0
 	var limit := 91.0 if is_rusher else 204.0
 	if rival.ready:
+		ai_velocity[String(rival.id)] = Vector2.ZERO
 		if rival.timer > 0:
 			return
 		rival.ready = false
@@ -546,18 +567,28 @@ func tick_rival(rival: Dictionary, dt: float, movement_dt: float) -> void:
 	if distance < 450:
 		if distance > range_preferred or not line_clear(at,player):
 			var goal := player + player.direction_to(at)*range_preferred*0.70
-			rival.position = steer(at,goal,104.0 if is_rusher else 76.0,movement_dt,false)
+			rival.position = steer(at,goal,104.0 if is_rusher else 76.0,movement_dt,false,String(rival.id))
 		elif distance < range_preferred-35:
-			rival.position = steer(at,at+player.direction_to(at)*75.0,81,movement_dt,false)
+			rival.position = steer(at,at+player.direction_to(at)*75.0,81,movement_dt,false,String(rival.id))
 	elif at.distance_to(rival.anchor) > 24:
-		rival.position = steer(at,rival.anchor,72.0,movement_dt,false)
+		rival.position = steer(at,rival.anchor,72.0,movement_dt,false,String(rival.id))
 	if rival.timer <= 0 and distance <= limit and line_clear(at,player):
 		rival.ready = true
 		rival.lock = player
 		rival.timer = [0.85,0.63,0.48][difficulty]
 
 func step_player(heading: Vector2, dt: float) -> void:
-	var delta := heading * (164.0 if carrying else 222.0) * current.multiplier(player,heading,true)
+	var base := 164.0 if carrying else 222.0
+	var factor := current.factors(player,heading,true)
+	var desired := heading * base * factor.x * (0.65 if current.age >= 0.0 else 1.0)
+	var rate := 34.0 if desired.length_squared() < player_velocity.length_squared() else 30.0
+	if current.planted():
+		player_velocity = Vector2.ZERO
+	elif selected == "Kika" and factor != Vector2.ONE:
+		player_velocity = player_velocity.move_toward(desired,rate*CurrentCast.UNITS_PER_METER*factor.y*dt)
+	else:
+		player_velocity = desired
+	var delta := player_velocity
 	if dash_time > 0:
 		dash_time -= dt
 		delta = dash_dir * 570.0
@@ -665,7 +696,14 @@ func tick_boss(dt: float) -> void:
 	phase_time -= dt
 	if phase == "tracking":
 		if boss.distance_to(player) > 177:
-			boss = walk(boss, boss.direction_to(player) * 71.0 * dt, 26)
+			var wanted := boss.direction_to(player)
+			var factor := current.factors(boss,wanted,false)
+			var desired := wanted*71.0*factor.x
+			var velocity: Vector2 = ai_velocity.get("apex",desired)
+			var rate := 34.0 if desired.length_squared() < velocity.length_squared() else 30.0
+			velocity = desired if factor == Vector2.ONE else velocity.move_toward(desired,rate*CurrentCast.UNITS_PER_METER*factor.y*dt)
+			ai_velocity["apex"] = velocity
+			boss = walk(boss, velocity*dt, 26)
 		if phase_time <= 0:
 			target = player
 			siege_origin = boss
@@ -708,37 +746,31 @@ func hurt(amount: int = 1) -> void:
 		current.reset()
 
 func current_reach(at: Vector2, facing: Vector2) -> float:
-	if facing.length_squared() < 0.001:
-		return 0.0
-	var dir := facing.normalized()
-	var side := dir.orthogonal()*CurrentCast.HALF_WIDTH*0.92
-	var reach := CurrentCast.LENGTH
-	var shapes := blockers.duplicate()
+	var solids := blockers.duplicate()
 	for thing in props:
 		if thing.hp > 0:
-			shapes.append(thing.bounds)
-	for offset: Vector2 in [Vector2.ZERO,side,-side]:
-		var ray_start := at+offset
-		var ray_end := ray_start+dir*CurrentCast.LENGTH
-		reach = minf(reach,ray_start.distance_to(rect_hit(ray_start,ray_end,floor_area)))
-		for rect in shapes:
-			if rect.has_point(ray_start):
-				return 0.0
-			reach = minf(reach,ray_start.distance_to(rect_hit(ray_start,ray_end,rect)))
-	return maxf(0.0,reach-2.0)
+			solids.append(thing.bounds)
+	return CurrentCast.reach(at,facing,floor_area,solids)
+
+func current_placement(point: Vector2) -> Vector2:
+	return player + (point-player).limit_length(CurrentCast.PLACEMENT_RANGE)
+
+func current_point() -> Vector2:
+	return player + aim * minf(75.0,CurrentCast.PLACEMENT_RANGE) if touch_mode or web_dock else current_hover
 
 func begin_current() -> void:
-	if state == "active" and selected == "Kika" and support_cd <= 0 and current.windup <= 0:
+	if state == "active" and selected == "Kika" and support_cd <= 0 and current.age < 0 and dash_time <= 0:
 		current.start_aim()
 
-func commit_current() -> void:
+func commit_current(point: Variant = null) -> void:
 	if not current.aiming:
 		return
-	# Commit the same geometry the preview displays. Retreating afterwards does not move the field.
-	if not current.commit(player,aim,current_reach(player,aim)):
+	var at := current_placement(current_point() if point == null else Vector2(point))
+	if at != player and not line_clear(player,at):
+		current.cancel()
 		return
-	support_cd = CurrentCast.COOLDOWN
-	motion.trigger(Motion.Pose.CURRENT,aim,CurrentCast.WINDUP+0.16)
+	if current.prepare(at,aim,current_reach(at,aim)):
+		player_velocity = Vector2.ZERO
 
 func support() -> void:
 	if selected == "Kika":
@@ -763,10 +795,10 @@ func support() -> void:
 	check_clear()
 
 func dash() -> void:
-	if current.aiming:
-		current.cancel()
-	if state != "active" or dash_cd > 0:
+	if state != "active" or dash_cd > 0 or (current.age >= 0 and not current.pending()):
 		return
+	if current.aiming or current.pending():
+		current.cancel()
 	dash_dir = axis()
 	if dash_dir == Vector2.ZERO:
 		dash_dir = aim
@@ -925,13 +957,14 @@ func _draw() -> void:
 		else:
 			draw_figure(at,squad.party[i+1].to_upper(),BLUE,false)
 	if current.aiming:
-		var reach := current_reach(player,aim)
-		if reach >= CurrentCast.MIN_LENGTH:
-			draw_current_lane(player,aim,reach,TEAL,0.68)
+		var at := current_placement(current_point())
+		var reach := current_reach(at,aim)
+		if reach > 0.0 and (at == player or line_clear(player,at)):
+			draw_current_lane(at,aim,reach,TEAL,0.68)
 		else:
-			ring(player,CurrentCast.HALF_WIDTH,HOT,2.0)
-	elif current.windup > 0 or current.duration > 0:
-		draw_current_lane(current.origin,current.direction,current.length,TEAL,0.55 if current.windup > 0 else 1.0)
+			ring(at,CurrentCast.HALF_WIDTH,HOT,2.0)
+	elif current.pending() or current.duration > 0:
+		draw_current_lane(current.origin,current.direction,current.length,TEAL,0.55 if current.pending() else 1.0)
 	if support_flash > 0:
 		var glow := clampf(support_flash/0.6,0.0,1.0)
 		if selected == "Rig":
@@ -966,7 +999,7 @@ func _draw() -> void:
 	for i in range(max_health()):
 		draw_rect(Rect2(164+i*12,639,9,13), TEAL if i < health else Color("#293c4a"))
 	var ability_label := ("2 / Q  CURRENT" if selected == "Kika" else "Q  "+String(PROFILE[selected].label))
-	var ability_state := ("AIM / USE" if touch_mode or web_dock else "RELEASE TO CAST") if current.aiming else ("CASTING" if current.windup > 0 else ("READY" if support_cd <= 0 else "%.1fs" % support_cd))
+	var ability_state := ("AIM / USE" if touch_mode or web_dock else "RELEASE TO CAST") if current.aiming else ("CASTING" if current.pending() else ("READY" if support_cd <= 0 else "%.1fs" % support_cd))
 	label(ability_label+"  "+ability_state,Vector2(270,654),16)
 	label("SHIFT  DASH "+("READY" if dash_cd <= 0 else "%.1fs" % dash_cd), Vector2(573,654), 17)
 	label("WASD  MOVE     CLICK  "+("IMPULSE" if selected == "Kika" else "PULSE")+"     E  INTERACT     R  RETRY", Vector2(74,689), 16, MUTED)
