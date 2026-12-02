@@ -63,6 +63,11 @@ func _run() -> void:
 	await ticks(4)
 	expect(shell.screen == "game", "Enter begins level 1")
 	expect(shell.members.size() == 3, "squad of 3 spawns")
+	var l1_props := 0
+	for o in shell.objectives:
+		if o.alive and bool(o.get_meta("prop", false)):
+			l1_props += 1
+	expect(l1_props == 3, "L1 room is dressed with three prop crates")
 	expect(shell.live_enemies.size() == 2, "two enemies live at run start (floor cap)")
 
 	# Real combat: put the whole squad next to an enemy and hold J.
@@ -100,6 +105,12 @@ func _run() -> void:
 		if o.alive and not bool(o.get_meta("prop", false)):
 			live_objectives += 1
 	expect(live_objectives == 3, "L2 has three breach objectives")
+	var l2_props := 0
+	for o in shell.objectives:
+		if o.alive and bool(o.get_meta("prop", false)):
+			l2_props += 1
+	expect(l2_props == 3, "L2 room adds prop crates beside the conduits")
+	expect(shell.tilemap.get_cell_atlas_coords(0, Vector2i(0, 0)) == Vector2i(3, 0), "L2 room retiles with a hazard north edge")
 
 	# Breach -> L3 briefing.
 	shell.debug_destroy_objectives()
@@ -109,6 +120,12 @@ func _run() -> void:
 	await ticks(4)
 	expect(shell.screen == "game" and shell.events.level == 3, "Enter begins level 3")
 	expect(shell.boss != null and shell.boss.alive, "the Apex boss spawns in L3")
+	var l3_props := 0
+	for o in shell.objectives:
+		if o.alive and bool(o.get_meta("prop", false)):
+			l3_props += 1
+	expect(l3_props == 2, "L3 boss arena is dressed with prop crates")
+	expect(shell.tilemap.get_cell_atlas_coords(0, Vector2i(0, 5)) == Vector2i(3, 0), "L3 room retiles with a hazard west edge")
 	expect(shell.boss_id == "fuse" or shell.boss_id == "protocol_siege", "boss is one of the two Apex fighters")
 
 	# Boss down -> extraction -> win.
@@ -134,6 +151,35 @@ func _run() -> void:
 	for i in range(30):
 		seen_bosses[shell.pick_boss()] = true
 	expect(seen_bosses.has("fuse") and seen_bosses.has("protocol_siege"), "boss randomizer picks both Fuse and Protocol Siege over 30 runs")
+
+	# Boss never mirrors the squad: Siege is excluded vs Protocol Support,
+	# Fuse is excluded when Fuse is in the squad.
+	shell.squad_ids = ["kika", "protocol_support", "rig"]
+	var siege_seen := false
+	for i in range(30):
+		if shell.pick_boss() == "protocol_siege":
+			siege_seen = true
+	expect(not siege_seen, "Protocol Siege never bosses a squad fielding Protocol Support")
+	shell.squad_ids = ["fuse", "kika", "rig"]
+	var fuse_seen := false
+	for i in range(30):
+		if shell.pick_boss() == "fuse":
+			fuse_seen = true
+	expect(not fuse_seen, "Fuse never bosses a squad fielding Fuse")
+	shell.squad_ids = ["kika", "tensile", "rig"]
+
+	# Undersized squads cannot start a run.
+	shell._to_select()
+	await ticks(2)
+	shell.debug_start_run("normal", ["kika", "rig"])
+	await ticks(4)
+	expect(shell.screen == "select", "undersized squad does not start a new run")
+	shell.debug_start_run("normal", ["kika", "tensile", "rig"])
+	await ticks(4)
+	expect(shell.screen == "briefing", "full squad of 3 starts a run")
+	await tap(KEY_ENTER)
+	await ticks(4)
+	expect(shell.screen == "game", "Enter begins level 1 after squad-size checks")
 
 	# Pause and control switching.
 	await tap(KEY_ESCAPE)
