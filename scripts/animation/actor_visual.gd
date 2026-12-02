@@ -66,6 +66,9 @@ func configure(actor_id: StringName, legacy: CanvasItem = null) -> void:
 	_walk = _load_sheet(WALK_PATH, WALK_CELL * Vector2i(4, 5)) if actor_id == &"kika" else null
 	_cast = _load_sheet(CAST_PATH, CAST_CELL * Vector2i(4, 3)) if _walk != null else null
 	using_art = _walk != null
+	skin.visible = using_art
+	if not using_art:
+		skin.texture = null
 	_walk_frames = _make_frames(_walk, WALK_CELL, 5)
 	_cast_frames = _make_frames(_cast, CAST_CELL, 3)
 	facing = Facing.SOUTH
