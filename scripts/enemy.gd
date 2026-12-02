@@ -7,6 +7,9 @@ extends Node2D
 ## Sprite is the training-bot stand-in, tinted by class, with a name
 ## label — real art arrives with Specter's batches (SP-06/SP-07).
 
+const Current := preload("res://scripts/combat/current.gd")
+var walk_velocity := Vector2.ZERO
+
 signal defeated(char_id: String)
 signal boss_add_requested
 
@@ -140,8 +143,12 @@ func _physics_process(delta: float) -> void:
 	var to_target: Vector2 = target.position - position
 	var dist := to_target.length()
 	if dist > 40.0:
-		position += to_target.normalized() * speed * slow_speed_mult * delta
-	elif touch_cooldown <= 0.0:
+		var desired := to_target.normalized() * speed * slow_speed_mult
+		walk_velocity = Current.steer(walk_velocity,desired,Current.factors(self,desired,false),delta)
+		position += walk_velocity * delta
+	else:
+		walk_velocity = Vector2.ZERO
+	if dist <= 40.0 and touch_cooldown <= 0.0:
 		if target.has_method("take_damage"):
 			target.take_damage(touch_damage * slow_damage_mult)
 		touch_cooldown = 1.0
@@ -178,6 +185,7 @@ func apply_slow(duration: float, speed_mult: float, damage_mult: float) -> void:
 
 
 func reset() -> void:
+	walk_velocity = Vector2.ZERO
 	hp = max_hp
 	alive = true
 	visible = true
