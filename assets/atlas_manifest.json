@@ -1,0 +1,185 @@
+{
+  "cell": [
+    192,
+    256
+  ],
+  "feet_pivot": [
+    96,
+    240
+  ],
+  "idle_height_asset_px": 220,
+  "idle_fps": 2.5,
+  "walk_fps": 9,
+  "idle_indices": [
+    0,
+    1
+  ],
+  "walk_indices": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "role": "Support",
+  "source_reference": "https://drive.google.com/file/d/1DGm6wHbuN6UhQDZXbZlhOJQ05ErxNmmV/view",
+  "rows": [
+    {
+      "name": "front",
+      "source_sha256": "66c08c51bf917324a45bed1a760edb5d136ac59d79874668da864ec53d5aca08",
+      "frames": [
+        {
+          "index": 0,
+          "alpha_bounds": [
+            57,
+            20,
+            134,
+            240
+          ]
+        },
+        {
+          "index": 1,
+          "alpha_bounds": [
+            59,
+            20,
+            136,
+            240
+          ]
+        },
+        {
+          "index": 2,
+          "alpha_bounds": [
+            36,
+            20,
+            146,
+            240
+          ]
+        },
+        {
+          "index": 3,
+          "alpha_bounds": [
+            39,
+            25,
+            143,
+            240
+          ]
+        },
+        {
+          "index": 4,
+          "alpha_bounds": [
+            42,
+            20,
+            142,
+            240
+          ]
+        },
+        {
+          "index": 5,
+          "alpha_bounds": [
+            31,
+            20,
+            145,
+            240
+          ]
+        },
+        {
+          "index": 6,
+          "alpha_bounds": [
+            36,
+            28,
+            146,
+            240
+          ]
+        },
+        {
+          "index": 7,
+          "alpha_bounds": [
+            65,
+            19,
+            131,
+            240
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rear",
+      "source_sha256": "8cd4341753472e6534b6bc8765f3f91dc7222ff88d30af8dd652abb8d9d5bc8c",
+      "frames": [
+        {
+          "index": 0,
+          "alpha_bounds": [
+            63,
+            20,
+            129,
+            240
+          ]
+        },
+        {
+          "index": 1,
+          "alpha_bounds": [
+            64,
+            20,
+            131,
+            240
+          ]
+        },
+        {
+          "index": 2,
+          "alpha_bounds": [
+            59,
+            24,
+            151,
+            240
+          ]
+        },
+        {
+          "index": 3,
+          "alpha_bounds": [
+            52,
+            30,
+            153,
+            240
+          ]
+        },
+        {
+          "index": 4,
+          "alpha_bounds": [
+            55,
+            31,
+            146,
+            240
+          ]
+        },
+        {
+          "index": 5,
+          "alpha_bounds": [
+            62,
+            29,
+            151,
+            240
+          ]
+        },
+        {
+          "index": 6,
+          "alpha_bounds": [
+            63,
+            29,
+            149,
+            240
+          ]
+        },
+        {
+          "index": 7,
+          "alpha_bounds": [
+            61,
+            21,
+            142,
+            240
+          ]
+        }
+      ]
+    }
+  ]
+}

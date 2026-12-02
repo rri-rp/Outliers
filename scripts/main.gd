@@ -52,6 +52,7 @@ var enemy_spawn_cursor := 0
 
 var arena: Node2D
 var tilemap: TileMap
+var tile_source_id := 0
 var camera: Camera2D
 var shell: CanvasLayer
 var screens: Dictionary = {}
@@ -77,7 +78,7 @@ func _ready() -> void:
 	_build_shell()
 	events.level_complete.connect(_on_level_complete)
 	_show_screen("menu")
-	print("OUTLIERS shell ready: menu. Branch agent/muse/sp-05-shell-scaffold.")
+	print("OUTLIERS shell ready: menu. Integration base (see INTEGRATION.md).")
 
 
 func _bind_actions() -> void:
@@ -126,6 +127,7 @@ func _build_arena() -> void:
 	for i in range(4):
 		source.create_tile(Vector2i(i, 0))
 	var source_id := tileset.add_source(source)
+	tile_source_id = source_id
 	tilemap.tile_set = tileset
 	for y in range(GRID_H):
 		for x in range(GRID_W):
@@ -160,6 +162,52 @@ func _procedural_tiles_texture() -> Texture2D:
 			for y in range(32):
 				img.set_pixel(x, y, cols[t])
 	return ImageTexture.create_from_image(img)
+
+
+func _dress_room(n: int) -> void:
+	# Per-level room dressing for capture: each level reads as a
+	# different room on the same grid. Tiles: 0 concrete, 1 city,
+	# 2 warehouse, 3 hazard. Prop crates (auto_rebuild, meta "prop")
+	# never count toward L2 objectives — see _on_crate_destroyed.
+	if not is_instance_valid(tilemap):
+		return
+	for y in range(GRID_H):
+		for x in range(GRID_W):
+			var tile := 0
+			if n == 1:
+				# Training Block: city west, warehouse east, hazard south.
+				if x < 8:
+					tile = 1
+				elif x >= 20:
+					tile = 2
+				if y == GRID_H - 1:
+					tile = 3
+			elif n == 2:
+				# Breach: warehouse floor, concrete lanes, hazard north/south.
+				tile = 2
+				if x < 4:
+					tile = 1
+				if (x >= 12 and x <= 15) or (y >= 9 and y <= 10):
+					tile = 0
+				if y == 0 or y == GRID_H - 1:
+					tile = 3
+			else:
+				# Boss arena: hazard ring, concrete center, warehouse field.
+				tile = 2
+				if x >= 10 and x <= 17 and y >= 7 and y <= 12:
+					tile = 0
+				if x == 0 or x == GRID_W - 1 or y == 0 or y == GRID_H - 1:
+					tile = 3
+			tilemap.set_cell(0, Vector2i(x, y), tile_source_id, Vector2i(tile, 0))
+	var props: Array = []
+	if n == 1:
+		props = [Vector2(1050, 430), Vector2(520, 380)]
+	elif n == 2:
+		props = [Vector2(520, 620), Vector2(850, 380), Vector2(1150, 650)]
+	else:
+		props = [Vector2(600, 420), Vector2(900, 640)]
+	for spot in props:
+		_spawn_crate(spot, 30.0, true)
 
 
 func _controlled_member() -> Node:
@@ -315,7 +363,9 @@ func _refresh_select_buttons() -> void:
 		var mark := "  [IN SQUAD]" if selected_ids.has(char_id) else ""
 		b.text = "%s — %s (%s)%s" % [String(c.get("name", char_id)), String(c.get("class", "")), String(c.get("tier", "")), mark]
 		b.modulate = Color(0.6, 0.9, 0.85) if selected_ids.has(char_id) else Color(1, 1, 1)
-	select_note.text = "Squad: %s  (click to swap — 3 max, first pick is the fighter you drive)" % ", ".join(selected_ids)
+	var need := int(mission.get("squad_size", 3))
+	var state := "ready" if selected_ids.size() == need else "pick %d more" % (need - selected_ids.size())
+	select_note.text = "Squad: %s  (%s — exactly %d to start, first pick is the fighter you drive)" % [", ".join(selected_ids), state, need]
 
 
 func _toggle_squad(char_id: String) -> void:
@@ -369,11 +419,15 @@ func _clear_arena() -> void:
 
 func pick_boss() -> String:
 	var pool: Array = mission.get("levels", {}).get("3", {}).get("boss_pool", ["fuse", "protocol_siege"])
-	return String(pool[rng.randi_range(0, pool.size() - 1)])
+	# Eligibility lives in the shared contract (INTEGRATION-01):
+	# boss never duplicates a squad member; Siege never bosses
+	# Protocol Support. See scripts/interfaces/actor_contract.gd.
+	var eligible := OutliersActorContract.boss_pool_for(squad_ids, pool)
+	return String(eligible[rng.randi_range(0, eligible.size() - 1)])
 
 
 func _start_run() -> void:
-	if selected_ids.size() < 1:
+	if selected_ids.size() != int(mission.get("squad_size", 3)):
 		return
 	squad_ids = selected_ids.duplicate()
 	_clear_arena()
@@ -450,6 +504,7 @@ func _begin_level(n: int) -> void:
 		m.visible = true
 		m.position = SQUAD_SPAWNS[i % SQUAD_SPAWNS.size()]
 		m.velocity = Vector2.ZERO
+	_dress_room(n)
 	if n == 1:
 		_spawn_crate(Vector2(700, 620), 30.0, true)
 		_fill_enemies()

@@ -5,7 +5,8 @@ story briefing → three levels → results. Built on the Newtown combat
 slice (data-driven kits, isometric-feel movement, destructibles) and the
 Kika sprite pilot (real atlas for Kika).
 
-Branch: `agent/muse/sp-05-shell-scaffold` (rri-rp/Outliers).
+Branch: `integration` (rri-rp/Outliers). Shared base, file
+ownership, interfaces, and PR rules: see `INTEGRATION.md`.
 
 ## Run
 
@@ -22,10 +23,12 @@ Web export (SP-09): Godot 4.7.2, GL Compatibility, viewport 960×600.
 GODOT_BIN=/path/to/Godot_v4.7.2-stable_linux.x86_64 bash qa/run.sh
 ```
 
-Headless smoke test: boots to menu, drives the full flow with simulated
+Headless smoke tests: boots to menu, drives the full flow with simulated
 keys (difficulty, select, briefings, real J-attack combat, L1→L2→L3,
 boss, extraction, win), checks Hard scaling, the boss randomizer, pause,
-and Tab control switching. Exits 0 only if every case passes.
+and Tab control switching; then the integration smoke validates the
+shared contracts (all 11 profiles, action phases, squad/boss rules,
+mission events). Exits 0 only if every case passes.
 
 ## Controls
 
