@@ -19,6 +19,13 @@ extends CharacterBody2D
 # falls back silently.
 
 const Current := preload("res://scripts/combat/current.gd")
+const Impulse := preload("res://scripts/combat/impulse.gd")
+var impulse := Impulse.new()
+var assist_lock := 0.0
+var assist_distance := 0.0
+var assist_direction := Vector2.ZERO
+var assist_opt_in := false
+var hit_time := 0.0
 const VISUAL_PATH := "res://scripts/animation/actor_visual.gd"
 const KIKA_IDS := {
 	&"basic": &"CHR-002-ACT-IMPULSE",
@@ -70,6 +77,7 @@ var using_atlas: bool = false
 
 func _ready() -> void:
 	add_child(current)
+	add_child(impulse)
 	load_character(character_id)
 
 
@@ -78,7 +86,7 @@ func is_down() -> bool:
 
 
 func load_character(new_id: String) -> void:
-	current.clear()
+	_clear_combat()
 	character_id = new_id
 	var text := FileAccess.get_file_as_string("res://data/" + new_id + ".json")
 	if text.is_empty():
@@ -91,6 +99,8 @@ func load_character(new_id: String) -> void:
 	else:
 		var parsed: Variant = JSON.parse_string(text)
 		data = parsed if parsed is Dictionary else {}
+	if character_id == "kika":
+		data["basic"] = {"id":"impulse", "name":"Impulse", "range_px":Impulse.RANGE, "damage":6, "cooldown_s":0.60, "energy_cost":0}
 	hp = float(data.get("hp", 100))
 	hp_max = hp
 	energy_max = float(data.get("energy_max", 100))
@@ -208,9 +218,9 @@ func _ai_input(_delta: float) -> Vector2:
 	if foe != null:
 		var basic: Dictionary = data.get("basic", {})
 		var range_px := float(basic.get("range_px", 100))
-		var d := position.distance_to(foe.position)
+		var d := Current.ground(foe.global_position-global_position).length() if character_id == "kika" else position.distance_to(foe.position)
 		if d > range_px * 0.8:
-			dir = (foe.position - position).normalized()
+			dir = Current.ground(foe.global_position-global_position).normalized() if character_id == "kika" else (foe.position - position).normalized()
 	elif follow_target != null and follow_target != self:
 		var d := position.distance_to(follow_target.position)
 		if d > 130.0:
@@ -227,14 +237,22 @@ func action_id(slot: StringName) -> StringName:
 func combat_phase() -> StringName:
 	if current.phase != &"idle":
 		return current.phase
+	if impulse.phase != &"idle":
+		return impulse.phase
+	if hit_time > 0:
+		return &"hit"
 	return &"move" if moving else &"idle"
 
 
 func combat_action() -> StringName:
+	if impulse.phase != &"idle":
+		return action_id(&"basic")
 	return Current.ACTION if current.phase != &"idle" else &""
 
 
 func combat_aim() -> Vector2:
+	if impulse.phase != &"idle":
+		return Current.screen(impulse.direction).normalized()
 	return Current.screen(current.arrow).normalized()
 
 
@@ -243,14 +261,52 @@ func _in_combat() -> bool:
 	return enabled and hp > 0 and ("screen" not in shell or shell.screen == "game")
 
 
-func request_action(slot: StringName, point: Vector2, direction: Vector2, confirm := true) -> bool:
+func request_action(slot: StringName, point: Vector2, direction: Vector2, confirm := true, assist_self := false) -> bool:
 	if not _in_combat() or slot not in Current.SLOTS or dash_timer > 0:
 		return false
 	if slot == &"basic" and confirm:
+		if character_id == "kika":
+			return current.phase == &"idle" and impulse.start(direction,assist_self)
 		return _legacy_basic()
-	if character_id == "kika" and slot == &"A2":
+	if character_id == "kika" and slot == &"A2" and impulse.phase == &"idle":
 		return current.request(point,direction,confirm)
 	return false
+
+
+func _clear_combat() -> void:
+	current.clear()
+	impulse.clear()
+	assist_distance = 0
+	assist_lock = 0
+	hit_time = 0
+
+
+func accepts_assist() -> bool:
+	return _in_combat() and (assist_opt_in or (not ai_controlled and Input.is_key_pressed(KEY_CTRL)))
+
+
+func receive_assist(axis: Vector2) -> void:
+	if assist_lock <= 0 and _in_combat():
+		assist_lock = 1.5
+		assist_distance = 15
+		assist_direction = axis
+
+
+func _basic_heading(pointer: bool) -> Vector2:
+	if pointer:
+		return global_position.direction_to(get_global_mouse_position())
+	var target := nearest_enemy()
+	var nearest := INF if target == null else Current.ground(target.global_position-global_position).length()
+	if not ai_controlled:
+		for node in get_parent().get_children():
+			if node.get_script() == Current.CRATE and node.alive and not node.is_queued_for_deletion():
+				var distance := Current.ground(node.global_position-global_position).length()
+				if distance < nearest:
+					nearest = distance
+					target = node
+	if target != null and target.global_position != global_position:
+		return global_position.direction_to(target.global_position)
+	return {"left":Vector2.LEFT,"up":Vector2.UP,"down":Vector2.DOWN,"right":Vector2.RIGHT}[facing]
 
 
 func _legacy_basic() -> bool:
@@ -269,7 +325,7 @@ func _input(event: InputEvent) -> void:
 	if ai_controlled or character_id != "kika" or not _in_combat():
 		return
 	if event is InputEventKey and not event.echo:
-		if event.physical_keycode == KEY_ESCAPE and event.pressed and current.cancel():
+		if event.physical_keycode == KEY_ESCAPE and event.pressed and (current.cancel() or impulse.cancel()):
 			get_viewport().set_input_as_handled()
 		elif event.pressed and event.physical_keycode in [KEY_1,KEY_3,KEY_4]:
 			var slot: StringName = {KEY_1: &"A1",KEY_3: &"A3",KEY_4: &"A4"}[event.physical_keycode]
@@ -285,11 +341,18 @@ func _physics_process(delta: float) -> void:
 	if "screen" in shell and shell.screen == "pause":
 		return
 	if not _in_combat():
-		current.clear()
+		_clear_combat()
 		velocity = Vector2.ZERO
 		move_and_slide()
 		return
 	current.tick(delta)
+	impulse.tick(delta)
+	hit_time = maxf(0,hit_time-delta)
+	assist_lock = maxf(0,assist_lock-delta)
+	if assist_distance > 0:
+		var step := minf(assist_distance,80.0*delta)
+		var moved := Impulse.displace(self,assist_direction,step,current.blockers())
+		assist_distance = maxf(0,assist_distance-step) if is_equal_approx(step,moved) else 0.0
 	dash_cooldown = maxf(0.0, dash_cooldown - delta)
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
 	ability_cooldown = maxf(0.0, ability_cooldown - delta)
@@ -308,7 +371,8 @@ func _physics_process(delta: float) -> void:
 		if foe != null:
 			var basic: Dictionary = data.get("basic", {})
 			var range_px := float(basic.get("range_px", 100))
-			if position.distance_to(foe.position) <= range_px:
+			var distance := Current.ground(foe.global_position-global_position).length() if character_id == "kika" else position.distance_to(foe.position)
+			if distance <= range_px:
 				want_attack = true
 			var sig: Dictionary = data.get("signature", {})
 			if position.distance_to(foe.position) <= float(sig.get("range_px", 0)):
@@ -338,8 +402,9 @@ func _physics_process(delta: float) -> void:
 
 	# Isometric-feel velocity: full x speed, half y speed.
 	var vel := Vector2(input_dir.x * speed, input_dir.y * speed * 0.5)
-	if want_dash and dash_cooldown <= 0.0 and moving and current.phase not in [&"commit",&"recovery"]:
+	if want_dash and dash_cooldown <= 0.0 and moving and combat_phase() not in [&"commit",&"recovery"]:
 		current.cancel()
+		impulse.cancel()
 		dash_timer = 0.25
 		dash_cooldown = 2.0
 		dash_used.emit()
@@ -351,7 +416,7 @@ func _physics_process(delta: float) -> void:
 	if current.phase in [&"windup",&"commit"]:
 		velocity = Vector2.ZERO
 	else:
-		if current.phase == &"recovery":
+		if current.phase == &"recovery" or impulse.phase != &"idle":
 			vel *= 0.65
 		var factors := Current.factors(self,vel,true)
 		velocity = Current.steer(velocity,vel,factors,delta) if dash_timer <= 0 else vel
@@ -359,8 +424,10 @@ func _physics_process(delta: float) -> void:
 	position.x = clampf(position.x, arena_bounds.position.x, arena_bounds.end.x)
 	position.y = clampf(position.y, arena_bounds.position.y, arena_bounds.end.y)
 
-	if want_attack:
-		request_action(&"basic",global_position,Vector2.ZERO)
+	var pointer_attack := not ai_controlled and character_id == "kika" and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	if want_attack or pointer_attack:
+		var aim := _basic_heading(pointer_attack)
+		request_action(&"basic",global_position,aim,true,not ai_controlled and Input.is_key_pressed(KEY_ALT))
 
 	var signature: Dictionary = data.get("signature", {})
 	if want_ability and ability_cooldown <= 0.0 and energy >= float(signature.get("energy_cost", 30)):
@@ -400,7 +467,12 @@ func _update_sprite() -> void:
 
 func take_damage(amount: float) -> void:
 	var mult := 0.5 if harden_timer > 0.0 else 1.0
+	var before := hp
 	hp = maxf(0.0, hp - amount * mult)
+	if hp < before:
+		hit_time = 0.12
+	if hp <= 0:
+		_clear_combat()
 
 
 func get_damage_multiplier() -> float:
