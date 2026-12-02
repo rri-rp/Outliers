@@ -18,6 +18,18 @@ extends CharacterBody2D
 # frames from the slice. Missing art never crashes the run — the loader
 # falls back silently.
 
+const Current := preload("res://scripts/combat/current.gd")
+const VISUAL_PATH := "res://scripts/animation/actor_visual.gd"
+const KIKA_IDS := {
+	&"basic": &"CHR-002-ACT-IMPULSE",
+	&"A1": &"CHR-002-ACT-BIAS",
+	&"A2": Current.ACTION,
+	&"A3": &"CHR-002-ACT-BORROWED-MOTION",
+	&"A4": &"CHR-002-ACT-OPEN-FLOW",
+}
+var current := Current.new()
+var combat_visual: Node2D
+
 signal attack_pressed
 signal ability_pressed
 signal dash_used
@@ -57,6 +69,7 @@ var using_atlas: bool = false
 
 
 func _ready() -> void:
+	add_child(current)
 	load_character(character_id)
 
 
@@ -65,6 +78,7 @@ func is_down() -> bool:
 
 
 func load_character(new_id: String) -> void:
+	current.clear()
 	character_id = new_id
 	var text := FileAccess.get_file_as_string("res://data/" + new_id + ".json")
 	if text.is_empty():
@@ -91,6 +105,11 @@ func load_character(new_id: String) -> void:
 	harden_timer = 0.0
 	facing = "down"
 	_load_textures()
+	if character_id == "kika" and combat_visual == null and ResourceLoader.exists(VISUAL_PATH):
+		combat_visual = load(VISUAL_PATH).new()
+		add_child(combat_visual)
+	if combat_visual != null:
+		combat_visual.configure(StringName(character_id),sprite)
 
 
 func _load_textures() -> void:
@@ -201,11 +220,76 @@ func _ai_input(_delta: float) -> Vector2:
 	return dir
 
 
+func action_id(slot: StringName) -> StringName:
+	return KIKA_IDS.get(slot,&"") if character_id == "kika" else &""
+
+
+func combat_phase() -> StringName:
+	if current.phase != &"idle":
+		return current.phase
+	return &"move" if moving else &"idle"
+
+
+func combat_action() -> StringName:
+	return Current.ACTION if current.phase != &"idle" else &""
+
+
+func combat_aim() -> Vector2:
+	return Current.screen(current.arrow).normalized()
+
+
+func _in_combat() -> bool:
+	var shell := get_parent().get_parent()
+	return enabled and hp > 0 and ("screen" not in shell or shell.screen == "game")
+
+
+func request_action(slot: StringName, point: Vector2, direction: Vector2, confirm := true) -> bool:
+	if not _in_combat() or slot not in Current.SLOTS or dash_timer > 0:
+		return false
+	if slot == &"basic" and confirm:
+		return _legacy_basic()
+	if character_id == "kika" and slot == &"A2":
+		return current.request(point,direction,confirm)
+	return false
+
+
+func _legacy_basic() -> bool:
+	var basic: Dictionary = data.get("basic", {})
+	if current.phase == &"idle" and attack_cooldown <= 0.0 and energy >= float(basic.get("energy_cost", 10)):
+		attack_timer = 0.3
+		attack_cooldown = float(basic.get("cooldown_s", 1.0))
+		energy -= float(basic.get("energy_cost", 10))
+		attack_pressed.emit()
+		return true
+	return false
+
+
+
+func _input(event: InputEvent) -> void:
+	if ai_controlled or character_id != "kika" or not _in_combat():
+		return
+	if event is InputEventKey and not event.echo:
+		if event.physical_keycode == KEY_ESCAPE and event.pressed and current.cancel():
+			get_viewport().set_input_as_handled()
+		elif event.pressed and event.physical_keycode in [KEY_1,KEY_3,KEY_4]:
+			var slot: StringName = {KEY_1: &"A1",KEY_3: &"A3",KEY_4: &"A4"}[event.physical_keycode]
+			var cursor := get_global_mouse_position()
+			request_action(slot,cursor,global_position.direction_to(cursor))
+		elif event.physical_keycode == KEY_2 and (event.pressed or current.phase == &"aim"):
+			var cursor := get_global_mouse_position()
+			request_action(&"A2",cursor,global_position.direction_to(cursor),not event.pressed)
+
+
 func _physics_process(delta: float) -> void:
-	if not enabled:
+	var shell := get_parent().get_parent()
+	if "screen" in shell and shell.screen == "pause":
+		return
+	if not _in_combat():
+		current.clear()
 		velocity = Vector2.ZERO
 		move_and_slide()
 		return
+	current.tick(delta)
 	dash_cooldown = maxf(0.0, dash_cooldown - delta)
 	attack_cooldown = maxf(0.0, attack_cooldown - delta)
 	ability_cooldown = maxf(0.0, ability_cooldown - delta)
@@ -234,6 +318,16 @@ func _physics_process(delta: float) -> void:
 		want_dash = Input.is_action_pressed("dash")
 		want_attack = Input.is_action_pressed("attack")
 		want_ability = Input.is_action_pressed("ability")
+	if character_id == "kika":
+		want_ability = false
+		if ai_controlled and current.phase == &"aim":
+			current.cancel()
+		if ai_controlled and nearest_enemy() != null and input_dir != Vector2.ZERO:
+			var route := Current.screen(input_dir).normalized()
+			request_action(&"A2",global_position,route)
+		elif current.phase == &"aim":
+			var cursor := get_global_mouse_position()
+			current.preview(cursor,global_position.direction_to(cursor))
 	moving = input_dir != Vector2.ZERO
 	if moving:
 		input_dir = input_dir.normalized()
@@ -244,7 +338,8 @@ func _physics_process(delta: float) -> void:
 
 	# Isometric-feel velocity: full x speed, half y speed.
 	var vel := Vector2(input_dir.x * speed, input_dir.y * speed * 0.5)
-	if want_dash and dash_cooldown <= 0.0 and moving:
+	if want_dash and dash_cooldown <= 0.0 and moving and current.phase not in [&"commit",&"recovery"]:
+		current.cancel()
 		dash_timer = 0.25
 		dash_cooldown = 2.0
 		dash_used.emit()
@@ -253,17 +348,19 @@ func _physics_process(delta: float) -> void:
 		vel *= 2.2
 	if harden_timer > 0.0:
 		vel *= 0.7
-	velocity = vel
+	if current.phase in [&"windup",&"commit"]:
+		velocity = Vector2.ZERO
+	else:
+		if current.phase == &"recovery":
+			vel *= 0.65
+		var factors := Current.factors(self,vel,true)
+		velocity = Current.steer(velocity,vel,factors,delta) if dash_timer <= 0 else vel
 	move_and_slide()
 	position.x = clampf(position.x, arena_bounds.position.x, arena_bounds.end.x)
 	position.y = clampf(position.y, arena_bounds.position.y, arena_bounds.end.y)
 
-	var basic: Dictionary = data.get("basic", {})
-	if want_attack and attack_cooldown <= 0.0 and energy >= float(basic.get("energy_cost", 10)):
-		attack_timer = 0.3
-		attack_cooldown = float(basic.get("cooldown_s", 1.0))
-		energy -= float(basic.get("energy_cost", 10))
-		attack_pressed.emit()
+	if want_attack:
+		request_action(&"basic",global_position,Vector2.ZERO)
 
 	var signature: Dictionary = data.get("signature", {})
 	if want_ability and ability_cooldown <= 0.0 and energy >= float(signature.get("energy_cost", 30)):
@@ -275,6 +372,8 @@ func _physics_process(delta: float) -> void:
 
 	anim_time += delta
 	_update_sprite()
+	if combat_visual != null:
+		combat_visual.present(velocity,combat_aim(),combat_phase(),combat_action())
 
 
 func _update_sprite() -> void:
