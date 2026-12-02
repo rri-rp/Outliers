@@ -32,7 +32,7 @@ func run() -> void:
 	var first: Dictionary = lab.actors[0]
 	var back: Dictionary = lab.actors[2]
 	verify(first.ForearmL.get_parent() == first.UpperArmL,"child follows its actual anatomical elbow parent")
-	verify(first.UpperArmL.position.x < 0 and back.UpperArmL.position.x > 0,"anatomical left follows the view instead of mirroring a flat image")
+	verify(first.UpperArmL.position.x > 0 and back.UpperArmL.position.x < 0,"anatomical left follows the view instead of mirroring a flat image")
 	var old: float = first.UpperArmL.rotation
 	lab.player_anim.advance(0.34)
 	lab.pose()

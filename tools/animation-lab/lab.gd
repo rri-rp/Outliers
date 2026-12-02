@@ -109,7 +109,7 @@ func pose() -> void:
 		var rig: Dictionary = actors[i]
 		var side := i == 1 or i == 3
 		var projection: float = [0.75,1.0,-0.75,-1.0][i]
-		var anatomical_left: float = [-1.0,0.55,1.0,-0.55][i]
+		var anatomical_left: float = [1.0,0.55,-1.0,-0.55][i]
 		var w := float(body.width) * (0.68 if side else 1.0)
 		var s := float(body.stature)
 		rig.Hip.position = Vector2(137+i*229, 385-60*s+body_bob)
