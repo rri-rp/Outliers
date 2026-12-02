@@ -31,3 +31,12 @@ godot --headless --fixed-fps 60 --path . --script qa/animation_pilot.gd -- --req
 The test uses normal game entry and movement and injects phase
 samples into the renderer. It does not demonstrate that the new
 combat runtime sends those phases or validate their game rules.
+
+With the combat hookup draft applied to the same checkout and the
+optional private sheets installed, the following opt-in check verifies
+that normal keyboard input reaches the actor-owned adapter. It does not
+inject phases or add the adapter from the test:
+
+```sh
+godot --headless --fixed-fps 60 --path . --script qa/animation_combat_link.gd
+```
