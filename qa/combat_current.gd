@@ -85,7 +85,15 @@ func run() -> void:
 		cast.tick(1.0/60)
 	check(cast.lifetime == 0 and cast.footprint.is_empty(),"field expires")
 	cast.clear()
-	var crate = shell.objectives[0]
+	var crate: Node2D
+	for objective in shell.objectives:
+		if objective.get_script() == Current.CRATE and objective.global_position.is_equal_approx(Vector2(700,620)):
+			crate = objective
+			break
+	if crate == null:
+		push_error("Missing rebuildable cover fixture at (700,620)")
+		quit(1)
+		return
 	crate.take_damage(crate.hp)
 	kika.request_action(&"A2",at,Vector2.RIGHT)
 	crate.rebuild_now()
