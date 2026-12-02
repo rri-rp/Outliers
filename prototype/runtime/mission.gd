@@ -21,6 +21,7 @@ const SELECT_BOX := Rect2(307,115,666,464)
 const ACTIONS := { "fire":Vector2(1136,587), "ability":Vector2(1031,627), "dash":Vector2(1158,676), "use":Vector2(1240,610) }
 const STICK := Vector2(130,607)
 const Nav := preload("res://runtime/combat_nav.gd")
+const MissionHud := preload("res://runtime/mission_hud.gd")
 const Motion := preload("res://runtime/combat_motion.gd")
 const KIKA_ART_PATH := "res://art/kika_action_v2.png"
 const ATLAS_CELL := Vector2(256,288)
@@ -715,12 +716,12 @@ func interact() -> void:
 	if state != "active":
 		return
 	if room.goal == "deliver" and not unlocked:
-		if not carrying and player.distance_to(core) <= 51:
+		if not carrying and player.distance_to(core) <= MissionHud.CORE_RADIUS:
 			carrying = true
-		elif carrying and player.distance_to(socket) <= 53:
+		elif carrying and player.distance_to(socket) <= MissionHud.SOCKET_RADIUS:
 			carrying = false
 			unlocked = true
-	if unlocked and player.distance_to(exit_world) <= 63:
+	if unlocked and player.distance_to(exit_world) <= MissionHud.EXIT_RADIUS:
 		if index + 1 < rooms.size():
 			load_room(index + 1)
 			brief_room()
@@ -762,16 +763,64 @@ func draw_kika_at(at: Vector2, frame: Vector2i) -> void:
 	var scale := 0.445
 	draw_texture_rect_region(kika_atlas,Rect2(at-ATLAS_PIVOT*scale,ATLAS_CELL*scale),Rect2(cell*ATLAS_CELL,ATLAS_CELL))
 
+func mission_target(marker: String) -> Vector2:
+	match marker:
+		"CORE": return core
+		"SOCKET": return socket
+		"EXIT": return exit_world
+		"APEX": return boss
+	return Vector2.ZERO
+
+func objective_color(view: Dictionary) -> Color:
+	match String(view.tone):
+		"relay": return AMBER
+		"danger": return HOT
+	return TEAL
+
+func draw_mission_header(view: Dictionary) -> void:
+	label("OUTLIERS   /   FIELD TRAINING", Vector2(74,43), 17, TEAL)
+	label(String(view.action), Vector2(74,92), 37)
+	label(String(view.detail), Vector2(75,122), 19, MUTED)
+	for i in range(MissionHud.STAGES.size()):
+		var origin := Vector2(627+i*193, 58)
+		var current := i == index
+		var progress_color := TEAL if current else (Color("#7ab5aa") if i < index else MUTED)
+		panel(Rect2(origin,Vector2(183,52)), Color("#213847") if current else Color("#151f2b"), Color("#557b88") if current else Color("#304654"))
+		draw_rect(Rect2(origin+Vector2(0,49),Vector2(183,3)),progress_color if current else Color("#304654"))
+		label("CLEAR" if i < index else "%02d" % (i+1),origin+Vector2(10,18),12,progress_color)
+		label(MissionHud.STAGES[i],origin+Vector2(10,39),17,INK if current else MUTED)
+
+func draw_objective_marker(view: Dictionary) -> void:
+	var marker: String = view.marker
+	if marker.is_empty():
+		return
+	var location := mission_target(marker)
+	var tracked := MissionHud.track_point(location,camera_offset,BOARD)
+	var point: Vector2 = tracked.point
+	var tint := objective_color(view)
+	var prompt := MissionHud.interaction(view, player, location)
+	if tracked.edge:
+		var facing: Vector2 = tracked.direction
+		var wing := facing.orthogonal() * 8.0
+		var center := point
+		panel(Rect2(center-Vector2(19,19),Vector2(38,38)),Color("#101923"),tint)
+		draw_colored_polygon(PackedVector2Array([center+facing*10.0,center-facing*5.0+wing,center-facing*5.0-wing]),tint)
+	elif marker != "APEX":
+		# Keep the beacon around the authored object, never over the sprite.
+		ring(point,25,Color(tint,0.72),2)
+		draw_arc(point,30,-2.34,-0.8,14,tint,2.4,true)
+	if not prompt.is_empty():
+		var key := "USE" if touch_mode or web_dock else "E"
+		panel(Rect2(932,625,274,34),Color("#182935"),tint)
+		label("%s   /   %s" % [key,prompt],Vector2(946,648),17,tint)
+
 func _draw() -> void:
 	draw_rect(Rect2(0,0,1280,720), Color("#101923"))
 	if state == "bad data" or rooms.is_empty():
 		label("Outliers / Invalid mission data or repeated identity", Vector2(80, 140), 30)
 		return
-	label("OUTLIERS   /   MISSION PREVIEW", Vector2(74,56), 22, TEAL)
-	label("%02d   %s" % [index+1, room.title], Vector2(74,111), 36)
-	label("Hold the checkpoint against reserves" if room.goal == "clear" else String(room.brief), Vector2(585,108), 21, MUTED)
-	if room.goal == "clear":
-		label("%d / %d  DEFEATS" % [mini(defeats,defeat_target),defeat_target], Vector2(1010,57),19, TEAL if unlocked else MUTED)
+	var objective := MissionHud.objective(room.goal, unlocked, carrying, defeats, defeat_target, boss_name)
+	draw_mission_header(objective)
 	draw_set_transform(-camera_offset)
 	var world_board := Rect2(BOARD.position,Vector2(floor_area.size.x,BOARD.size.y))
 	panel(world_board, Color("#14212d"), Color("#3c596e"))
@@ -869,10 +918,8 @@ func _draw() -> void:
 	label("Q  "+String(PROFILE[selected].label)+" "+("READY" if support_cd <= 0 else "%.1fs" % support_cd), Vector2(270,654), 17)
 	label("SHIFT  DASH "+("READY" if dash_cd <= 0 else "%.1fs" % dash_cd), Vector2(498,654), 17)
 	label("WASD  MOVE     CLICK  PULSE     E  INTERACT     R  RETRY", Vector2(74,689), 16, MUTED)
-	if unlocked and state == "active":
-		label("E   Proceed at exit",Vector2(1000,654),17,TEAL)
-	elif room.goal == "deliver" and player.distance_to(socket if carrying else core) <= 55:
-		label("E   "+("Insert relay" if carrying else "Take relay"),Vector2(1000,654),17,AMBER)
+	if state == "active":
+		draw_objective_marker(objective)
 	if state in ["down","complete"]:
 		panel(Rect2(417,284,446,145),Color("#101923"), TEAL if state=="complete" else HOT)
 		label("EXTRACTION COMPLETE" if state=="complete" else "SIGNAL LOST",Vector2(449,344),32)
