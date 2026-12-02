@@ -1,16 +1,17 @@
 extends RefCounted
-## Team-aware Current pilot. Coordinates are world-space; timings are provisional.
-const LENGTH := 246.0
-const HALF_WIDTH := 32.0
-const MIN_LENGTH := 46.0
-const WINDUP := 0.30
-const RELEASE := 0.12
-const FOLLOW := 0.24
-const DURATION := 4.0
-const COOLDOWN := 8.0
-
+## Isolated Kika review candidate. One footprint governs preview, VFX and movement.
+const UNITS_PER_METER := 25.0
+const LENGTH := 10.0 * UNITS_PER_METER
+const HALF_WIDTH := 1.25 * UNITS_PER_METER
+const PLACEMENT_RANGE := 6.0 * UNITS_PER_METER
+const WINDUP := 0.45
+const RELEASE := 0.10
+const FINISH := 1.0
+const DURATION := 6.0
+const COOLDOWN := 12.0
+const EPS := 0.00001
 var aiming := false
-var windup := 0.0
+var age := -1.0
 var duration := 0.0
 var origin := Vector2.ZERO
 var direction := Vector2.RIGHT
@@ -18,54 +19,98 @@ var length := 0.0
 
 func reset() -> void:
 	aiming = false
-	windup = 0.0
+	age = -1.0
 	duration = 0.0
+	length = 0.0
 
 func start_aim() -> void:
 	aiming = true
 
 func cancel() -> void:
 	aiming = false
+	if pending():
+		age = -1.0
 
-func commit(at: Vector2, toward: Vector2, reach: float) -> bool:
+func pending() -> bool:
+	return age >= 0.0 and age < WINDUP - EPS
+
+func planted() -> bool:
+	return age >= 0.0 and age < WINDUP + RELEASE - EPS
+
+func prepare(at: Vector2, toward: Vector2, reach: float) -> bool:
 	aiming = false
-	if toward.length_squared() < 0.001 or reach < MIN_LENGTH:
+	if age >= 0.0 or toward.length_squared() < EPS or reach <= EPS:
 		return false
 	origin = at
 	direction = toward.normalized()
-	length = minf(reach,LENGTH)
-	windup = WINDUP
-	duration = 0.0
+	length = reach
+	age = 0.0
 	return true
 
-func tick(dt: float) -> void:
-	if windup > 0:
-		windup -= dt
-		if windup <= 0:
-			duration = maxf(0,DURATION+windup)
-			windup = 0
-	elif duration > 0:
-		duration = maxf(0,duration-dt)
+func tick(dt: float, legal_length: float) -> bool:
+	duration = maxf(0.0,duration-dt)
+	if duration < EPS:
+		duration = 0.0
+	if age < 0.0:
+		return false
+	var was_pending := pending()
+	age += dt
+	var released := was_pending and not pending()
+	if released:
+		if legal_length <= EPS:
+			age = -1.0
+			length = 0.0
+			return false
+		length = legal_length
+		duration = DURATION
+	if age >= FINISH-EPS:
+		age = -1.0
+	return released
 
 func pose_row() -> int:
-	if aiming or windup > 0:
+	if aiming or pending():
 		return 0
-	if duration > DURATION-RELEASE:
+	if planted():
 		return 1
-	if duration > DURATION-RELEASE-FOLLOW:
-		return 2
-	return -1
+	return 2 if age >= 0.0 else -1
 
-func multiplier(at: Vector2, velocity: Vector2, friendly: bool) -> float:
-	if duration <= 0 or velocity.length_squared() < 0.001:
-		return 1.0
+func factors(at: Vector2, wanted: Vector2, friendly: bool) -> Vector2:
+	if duration <= 0.0 or wanted.length_squared() < EPS:
+		return Vector2.ONE
 	var offset := at-origin
 	var along := offset.dot(direction)
-	if along < 0 or along > length or absf(offset.dot(direction.orthogonal())) > HALF_WIDTH:
-		return 1.0
-	var projection := velocity.normalized().dot(direction)
-	if friendly and projection > 0.25:
-		return 1.25
-	if not friendly and projection < -0.25:
-		return 0.70
-	return 1.0
+	if along < 0.0 or along > length or absf(offset.dot(direction.orthogonal())) > HALF_WIDTH:
+		return Vector2.ONE
+	var alignment := wanted.normalized().dot(direction)
+	if friendly and alignment > 0.1:
+		return Vector2(1.25,1.40)
+	if not friendly and alignment < -0.1:
+		return Vector2(0.70,0.60)
+	return Vector2.ONE
+
+static func rect_poly(rect: Rect2) -> PackedVector2Array:
+	return PackedVector2Array([rect.position, Vector2(rect.end.x,rect.position.y), rect.end,Vector2(rect.position.x,rect.end.y)])
+
+static func reach(at: Vector2, facing: Vector2, floor_rect: Rect2, solid: Array[Rect2]) -> float:
+	if not floor_rect.has_point(at) or facing.length_squared() < EPS:
+		return 0.0
+	var forward := facing.normalized()
+	var side := forward.orthogonal()*HALF_WIDTH
+	var max_length := LENGTH
+	# A full-width lane ends at the first cover intersection, including thin off-center cover.
+	for start: Vector2 in [at+side,at-side]:
+		if not floor_rect.has_point(start):
+			return 0.0
+		if absf(forward.x) > EPS:
+			max_length = minf(max_length, ((floor_rect.end.x if forward.x > 0 else floor_rect.position.x)-start.x)/forward.x)
+		if absf(forward.y) > EPS:
+			max_length = minf(max_length, ((floor_rect.end.y if forward.y > 0 else floor_rect.position.y)-start.y)/forward.y)
+	if max_length <= EPS:
+		return 0.0
+	var finish := at + forward * max_length
+	var band := PackedVector2Array([at+side,finish+side,finish-side,at-side])
+	for rect in solid:
+		for polygon in Geometry2D.intersect_polygons(band, rect_poly(rect)):
+			for point in polygon:
+				max_length = minf(max_length,(point-at).dot(forward)-0.02)
+	return maxf(0.0,max_length)
