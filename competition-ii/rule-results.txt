@@ -1,0 +1,19 @@
+PASS line 4v4, no movement
+PASS line frontline screen
+PASS line support reposition
+PASS line simultaneous constructs despite full roster
+PASS line destruction, including vehicle cover
+PASS line defeated owner cleanup
+PASS line impossible attacks rejected and restart
+PASS line victory through turn loop
+PASS line defeat through turn loop
+PASS formation 4v4, no movement
+PASS formation frontline screen
+PASS formation support reposition
+PASS formation simultaneous constructs despite full roster
+PASS formation destruction, including vehicle cover
+PASS formation defeated owner cleanup
+PASS formation impossible attacks rejected and restart
+PASS formation victory through turn loop
+PASS formation defeat through turn loop
+18 checks passed
